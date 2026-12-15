@@ -1,5 +1,5 @@
 import { filterProducts } from "./search.js";
-import { addItem, removeItem, setQuantity, MIN_QTY, MAX_QTY } from "./cart.js";
+import { addItem, removeItem, setQuantity, summarize, MIN_QTY, MAX_QTY } from "./cart.js";
 
 const productList = document.querySelector("#products");
 const message = document.querySelector("#message");
@@ -100,7 +100,8 @@ function renderCart() {
 
     const subtotal = document.createElement("span");
     subtotal.className = "cart-subtotal";
-    subtotal.textContent = `${priceFormatter.format(product.price * item.quantity)}원`;
+    const lineSummary = summarize([item], state.products);
+    subtotal.textContent = `${priceFormatter.format(lineSummary.subtotal)}원`;
 
     row.append(select, thumbnail, details, quantity, subtotal);
     return row;
@@ -108,11 +109,8 @@ function renderCart() {
 
   cartList.replaceChildren(...rows);
   deleteSelectedButton.disabled = state.selectedProductIds.length === 0;
-  const total = state.cart.reduce((sum, item) => {
-    const product = state.products.find(({ id }) => id === item.productId);
-    return sum + product.price * item.quantity;
-  }, 0);
-  summary.textContent = `총 가격 ${priceFormatter.format(total)}원`;
+  const { subtotal, shipping, payable } = summarize(state.cart, state.products);
+  summary.textContent = `소계 ${priceFormatter.format(subtotal)}원 · 배송비 ${priceFormatter.format(shipping)}원 · 합계 ${priceFormatter.format(payable)}원`;
   checkoutButton.disabled = false;
 }
 

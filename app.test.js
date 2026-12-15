@@ -3,11 +3,11 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { filterProducts } from "./search.js";
-import { addItem, removeItem, setQuantity, MIN_QTY, MAX_QTY } from "./cart.js";
+import { addItem, removeItem, setQuantity, summarize, MIN_QTY, MAX_QTY } from "./cart.js";
 
 const script = (await readFile(new URL("./app.js", import.meta.url), "utf8"))
   .replace(/^import \{ filterProducts \} from "\.\/search\.js";\r?\n/, "")
-  .replace(/^import \{ addItem, removeItem, setQuantity, MIN_QTY, MAX_QTY \} from "\.\/cart\.js";\r?\n/m, "");
+  .replace(/^import \{ addItem, removeItem, setQuantity, summarize, MIN_QTY, MAX_QTY \} from "\.\/cart\.js";\r?\n/m, "");
 
 class Element {
   constructor(tagName) {
@@ -77,6 +77,7 @@ async function render(fetch) {
     addItem,
     removeItem,
     setQuantity,
+    summarize,
     MIN_QTY,
     MAX_QTY,
     RangeError,
@@ -156,6 +157,7 @@ test("상품을 담고 수량을 변경하거나 삭제하며 오류 때 장바�
   const { list, message, cart, summary, deleteSelected, checkout } = await render(response([
     { id: "P01", name: "머그컵", price: 12000 },
     { id: "P02", name: "에코백", price: 18000 },
+    { id: "P03", name: "노트", price: 5000 },
   ]));
   const addButton = list.children[0].children[1].children[3];
 
@@ -169,7 +171,7 @@ test("상품을 담고 수량을 변경하거나 삭제하며 오류 때 장바�
   assert.equal(cart.children[0].children[3].value, 1);
   assert.equal(cart.children[0].children[3]["aria-label"], "머그컵 수량");
   assert.equal(cart.children[0].children[4].textContent, "12,000원");
-  assert.equal(summary.textContent, "총 가격 12,000원");
+  assert.equal(summary.textContent, "소계 12,000원 · 배송비 3,000원 · 합계 15,000원");
   assert.equal(deleteSelected.disabled, true);
   assert.equal(checkout.disabled, false);
 
@@ -178,7 +180,23 @@ test("상품을 담고 수량을 변경하거나 삭제하며 오류 때 장바�
   quantity.dispatch("change");
   assert.equal(cart.children[0].children[3].value, 2);
   assert.equal(cart.children[0].children[4].textContent, "24,000원");
-  assert.equal(summary.textContent, "총 가격 24,000원");
+  assert.equal(summary.textContent, "소계 24,000원 · 배송비 3,000원 · 합계 27,000원");
+
+  list.children[2].children[1].children[3].dispatch("click");
+  assert.equal(cart.children.length, 2);
+  assert.equal(summary.textContent, "소계 29,000원 · 배송비 3,000원 · 합계 32,000원");
+  cart.children[1].children[3].value = "2";
+  cart.children[1].children[3].dispatch("change");
+  assert.equal(summary.textContent, "소계 34,000원 · 배송비 0원 · 합계 34,000원");
+  cart.children[1].children[3].value = "1";
+  cart.children[1].children[3].dispatch("change");
+  assert.equal(summary.textContent, "소계 29,000원 · 배송비 3,000원 · 합계 32,000원");
+
+  cart.children[1].children[0].checked = true;
+  cart.children[1].children[0].dispatch("change");
+  deleteSelected.dispatch("click");
+  assert.equal(cart.children.length, 1);
+  assert.equal(summary.textContent, "소계 24,000원 · 배송비 3,000원 · 합계 27,000원");
 
   cart.children[0].children[3].value = "-1";
   cart.children[0].children[3].dispatch("change");
@@ -187,11 +205,12 @@ test("상품을 담고 수량을 변경하거나 삭제하며 오류 때 장바�
   addButton.dispatch("click");
   assert.equal(cart.children[0].children[3].value, 3);
   assert.equal(cart.children[0].children[4].textContent, "36,000원");
-  assert.equal(summary.textContent, "총 가격 36,000원");
+  assert.equal(summary.textContent, "소계 36,000원 · 배송비 0원 · 합계 36,000원");
   assert.equal(message.textContent, "");
 
   list.children[1].children[1].children[3].dispatch("click");
   assert.equal(cart.children.length, 2);
+  assert.equal(summary.textContent, "소계 54,000원 · 배송비 0원 · 합계 54,000원");
 
   cart.children[0].children[0].checked = true;
   cart.children[0].children[0].dispatch("change");
@@ -201,7 +220,7 @@ test("상품을 담고 수량을 변경하거나 삭제하며 오류 때 장바�
   assert.equal(cart.children.length, 1);
   assert.equal(cart.children[0].children[2].children[0].textContent, "에코백");
   assert.equal(cart.children[0].children[4].textContent, "18,000원");
-  assert.equal(summary.textContent, "총 가격 18,000원");
+  assert.equal(summary.textContent, "소계 18,000원 · 배송비 3,000원 · 합계 21,000원");
   assert.equal(deleteSelected.disabled, true);
 
   cart.children[0].children[0].checked = true;
