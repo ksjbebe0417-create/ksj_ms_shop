@@ -2,14 +2,20 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { filterProducts } from "./search.js";
+import { addItem, removeItem, setQuantity, MIN_QTY, MAX_QTY } from "./cart.js";
 
-const script = await readFile(new URL("./app.js", import.meta.url), "utf8");
+const script = (await readFile(new URL("./app.js", import.meta.url), "utf8"))
+  .replace(/^import \{ filterProducts \} from "\.\/search\.js";\r?\n/, "")
+  .replace(/^import \{ addItem, removeItem, setQuantity, MIN_QTY, MAX_QTY \} from "\.\/cart\.js";\r?\n/m, "");
 
 class Element {
   constructor(tagName) {
     this.tagName = tagName;
     this.children = [];
     this.textContent = "";
+    this.value = "";
+    this.listeners = {};
   }
 
   append(...children) {
@@ -24,6 +30,14 @@ class Element {
     this[name] = value;
   }
 
+  addEventListener(type, listener) {
+    this.listeners[type] = listener;
+  }
+
+  dispatch(type) {
+    this.listeners[type]();
+  }
+
   set innerHTML(value) {
     throw new Error("innerHTML must not be used");
   }
@@ -32,10 +46,25 @@ class Element {
 async function render(fetch) {
   const list = new Element("ul");
   const message = new Element("p");
+  const search = new Element("input");
+  const reset = new Element("button");
+  const cart = new Element("ul");
+  const summary = new Element("p");
+  const deleteSelected = new Element("button");
+  const checkout = new Element("button");
   const errors = [];
   const document = {
     querySelector(selector) {
-      return { "#products": list, "#message": message }[selector];
+      return {
+        "#products": list,
+        "#message": message,
+        "#search": search,
+        "#reset": reset,
+        "#cart": cart,
+        "#summary": summary,
+        "#delete-selected": deleteSelected,
+        "#checkout": checkout,
+      }[selector];
     },
     createElement(tagName) {
       return new Element(tagName);
@@ -44,9 +73,16 @@ async function render(fetch) {
   await runInNewContext(script, {
     document,
     fetch,
+    filterProducts,
+    addItem,
+    removeItem,
+    setQuantity,
+    MIN_QTY,
+    MAX_QTY,
+    RangeError,
     console: { error: (...args) => errors.push(args) },
   });
-  return { list, message, errors };
+  return { list, message, search, reset, cart, summary, deleteSelected, checkout, errors };
 }
 
 function response(data) {
@@ -89,6 +125,92 @@ test("유효한 가격의 상품만 표시하고 상품명이 있는 버튼을 �
   assert.equal(second.children[1].children[1].textContent, "<상품>");
   assert.equal(second.children[1].children[2].textContent, "0원");
   assert.equal(second.children[1].children[3].textContent, "<상품> 담기");
+});
+
+test("검색은 원본 상품에서 필터링하고 초기화하면 전체 상품을 복원한다", async () => {
+  const products = [
+    { id: "P01", name: "머그컵", price: 12000 },
+    { id: "P02", name: "에코백", price: 18000 },
+  ];
+  const { list, message, search, reset } = await render(response(products));
+
+  search.value = "머그";
+  search.dispatch("input");
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0].children[1].children[1].textContent, "머그컵");
+  assert.equal(message.textContent, "");
+
+  search.value = "없는 상품";
+  search.dispatch("input");
+  assert.equal(list.children.length, 0);
+  assert.equal(message.textContent, "검색 결과가 없습니다. 검색 초기화를 눌러 전체 상품을 보세요.");
+
+  reset.dispatch("click");
+  assert.equal(search.value, "");
+  assert.equal(message.textContent, "");
+  assert.equal(list.children.length, 2);
+  assert.deepEqual(products.map(({ name }) => name), ["머그컵", "에코백"]);
+});
+
+test("상품을 담고 수량을 변경하거나 삭제하며 오류 때 장바구니를 유지한다", async () => {
+  const { list, message, cart, summary, deleteSelected, checkout } = await render(response([
+    { id: "P01", name: "머그컵", price: 12000 },
+    { id: "P02", name: "에코백", price: 18000 },
+  ]));
+  const addButton = list.children[0].children[1].children[3];
+
+  addButton.dispatch("click");
+  assert.equal(cart.children.length, 1);
+  assert.equal(cart.children[0].children[0].type, "checkbox");
+  assert.equal(cart.children[0].children[0]["aria-label"], "머그컵 선택");
+  assert.equal(cart.children[0].children[1].src, "images/mug_photo.png");
+  assert.equal(cart.children[0].children[2].children[0].textContent, "머그컵");
+  assert.equal(cart.children[0].children[2].children.length, 1);
+  assert.equal(cart.children[0].children[3].value, 1);
+  assert.equal(cart.children[0].children[3]["aria-label"], "머그컵 수량");
+  assert.equal(cart.children[0].children[4].textContent, "12,000원");
+  assert.equal(summary.textContent, "총 가격 12,000원");
+  assert.equal(deleteSelected.disabled, true);
+  assert.equal(checkout.disabled, false);
+
+  const quantity = cart.children[0].children[3];
+  quantity.value = "2";
+  quantity.dispatch("change");
+  assert.equal(cart.children[0].children[3].value, 2);
+  assert.equal(cart.children[0].children[4].textContent, "24,000원");
+  assert.equal(summary.textContent, "총 가격 24,000원");
+
+  cart.children[0].children[3].value = "-1";
+  cart.children[0].children[3].dispatch("change");
+  assert.equal(message.textContent, "허용되지 않는 수량: -1 (1~99 사이의 정수만 입력할 수 있습니다)");
+
+  addButton.dispatch("click");
+  assert.equal(cart.children[0].children[3].value, 3);
+  assert.equal(cart.children[0].children[4].textContent, "36,000원");
+  assert.equal(summary.textContent, "총 가격 36,000원");
+  assert.equal(message.textContent, "");
+
+  list.children[1].children[1].children[3].dispatch("click");
+  assert.equal(cart.children.length, 2);
+
+  cart.children[0].children[0].checked = true;
+  cart.children[0].children[0].dispatch("change");
+  assert.equal(deleteSelected.disabled, false);
+  deleteSelected.dispatch("click");
+
+  assert.equal(cart.children.length, 1);
+  assert.equal(cart.children[0].children[2].children[0].textContent, "에코백");
+  assert.equal(cart.children[0].children[4].textContent, "18,000원");
+  assert.equal(summary.textContent, "총 가격 18,000원");
+  assert.equal(deleteSelected.disabled, true);
+
+  cart.children[0].children[0].checked = true;
+  cart.children[0].children[0].dispatch("change");
+  deleteSelected.dispatch("click");
+  assert.equal(cart.children.length, 0);
+  assert.equal(summary.textContent, "장바구니가 비어 있습니다.");
+  assert.equal(deleteSelected.disabled, true);
+  assert.equal(checkout.disabled, true);
 });
 
 test("네트워크와 JSON 읽기 오류를 안내하고 기록한다", async () => {
