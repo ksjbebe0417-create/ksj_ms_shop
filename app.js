@@ -1,7 +1,7 @@
 const productList = document.querySelector("#product-list");
 const photos = {
   P01: { src: "images/mug_photo.png", alt: "파란색 머그컵" },
-  P02: { src: "images/pouch_photo.png", alt: "노란색 지퍼 파우치" },
+  P02: { src: "images/eco_bag.svg", alt: "내추럴 캔버스 에코백" },
   P03: { src: "images/desk_scene.png", alt: "남색 노트" },
 };
 const priceFormatter = new Intl.NumberFormat("ko-KR");
