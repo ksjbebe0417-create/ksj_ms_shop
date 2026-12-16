@@ -4,10 +4,12 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { filterProducts } from "./search.js";
 import { addItem, removeItem, setQuantity, summarize, MIN_QTY, MAX_QTY } from "./cart.js";
+import { loadCart, saveCart } from "./storage.js";
 
 const script = (await readFile(new URL("./app.js", import.meta.url), "utf8"))
   .replace(/^import \{ filterProducts \} from "\.\/search\.js";\r?\n/, "")
-  .replace(/^import \{ addItem, removeItem, setQuantity, summarize, MIN_QTY, MAX_QTY \} from "\.\/cart\.js";\r?\n/m, "");
+  .replace(/^import \{ addItem, removeItem, setQuantity, summarize, MIN_QTY, MAX_QTY \} from "\.\/cart\.js";\r?\n/m, "")
+  .replace(/^import \{ loadCart, saveCart \} from "\.\/storage\.js";\r?\n/m, "");
 
 class Element {
   constructor(tagName) {
@@ -43,7 +45,7 @@ class Element {
   }
 }
 
-async function render(fetch) {
+async function render(fetch, savedCart = null) {
   const list = new Element("ul");
   const message = new Element("p");
   const search = new Element("input");
@@ -53,6 +55,20 @@ async function render(fetch) {
   const deleteSelected = new Element("button");
   const checkout = new Element("button");
   const errors = [];
+  const storedValues = new Map();
+  let storageWrites = 0;
+  if (savedCart !== null) {
+    storedValues.set("baram-cart", savedCart);
+  }
+  const localStorage = {
+    getItem(key) {
+      return storedValues.get(key) ?? null;
+    },
+    setItem(key, value) {
+      storedValues.set(key, value);
+      storageWrites += 1;
+    },
+  };
   const document = {
     querySelector(selector) {
       return {
@@ -73,6 +89,7 @@ async function render(fetch) {
   await runInNewContext(script, {
     document,
     fetch,
+    localStorage,
     filterProducts,
     addItem,
     removeItem,
@@ -81,9 +98,14 @@ async function render(fetch) {
     MIN_QTY,
     MAX_QTY,
     RangeError,
+    loadCart,
+    saveCart,
     console: { error: (...args) => errors.push(args) },
   });
-  return { list, message, search, reset, cart, summary, deleteSelected, checkout, errors };
+  return {
+    list, message, search, reset, cart, summary, deleteSelected, checkout, errors,
+    storedValues, get storageWrites() { return storageWrites; },
+  };
 }
 
 function response(data) {
@@ -151,6 +173,27 @@ test("검색은 원본 상품에서 필터링하고 초기화하면 전체 상�
   assert.equal(message.textContent, "");
   assert.equal(list.children.length, 2);
   assert.deepEqual(products.map(({ name }) => name), ["머그컵", "에코백"]);
+});
+
+test("저장된 장바구니를 상품 로드 후 복원하고 변경 성공 시 저장한다", async () => {
+  const result = await render(response([
+    { id: "P01", name: "머그컵", price: 12000 },
+    { id: "P02", name: "에코백", price: 18000 },
+  ]), JSON.stringify([{ productId: "P02", quantity: 2 }]));
+
+  const { list, cart, summary, storedValues } = result;
+  assert.equal(cart.children.length, 1);
+  assert.equal(cart.children[0].children[2].children[0].textContent, "에코백");
+  assert.equal(cart.children[0].children[3].value, 2);
+  assert.equal(summary.textContent, "소계 36,000원 · 배송비 0원 · 합계 36,000원");
+  assert.equal(result.storageWrites, 0);
+
+  list.children[0].children[1].children[3].dispatch("click");
+  assert.equal(result.storageWrites, 1);
+  assert.deepEqual(JSON.parse(storedValues.get("baram-cart")), [
+    { productId: "P02", quantity: 2 },
+    { productId: "P01", quantity: 1 },
+  ]);
 });
 
 test("상품을 담고 수량을 변경하거나 삭제하며 오류 때 장바구니를 유지한다", async () => {
