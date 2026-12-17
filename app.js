@@ -97,10 +97,7 @@ function renderCart() {
     quantity.value = item.quantity;
     quantity.setAttribute("aria-label", `${product.name} 수량`);
     quantity.addEventListener("change", () => {
-      update(() => {
-        item.quantity = parseInt(quantity.value, 10);
-        return state.cart;
-      });
+      update(() => setQuantity(state.cart, item.productId, Number(quantity.value)));
     });
 
     const subtotal = document.createElement("span");
